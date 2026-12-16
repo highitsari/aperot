@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
+import { AdminWatch } from './admin-watch.js';
 
 // PS1-style dither: ordered Bayer dither in screen space plus vertex snapping.
 const ditherVert = `
@@ -116,12 +117,26 @@ function updateStalker(dt) {
 }
 
 // Room networking stub: swap for a WebSocket or WebRTC session later.
-const room = { id: 'local', players: [] };
+// hostId/localId let the admin watch decide who may moderate.
+const room = { id: 'local', players: [], hostId: 'local', localId: 'local' };
 function joinRoom(id) {
   room.id = id;
   // TODO: connect to signaling server, sync rig and stalker state
 }
 joinRoom('local');
+
+// Admin Watch: moderation panel + troll soundboard on the wrist.
+// Admin actions are local until networking exists; onAdminAction is the hook for it.
+const adminWatch = new AdminWatch({
+  renderer,
+  controllers: hands,
+  room,
+  localId: room.localId,
+  onAdminAction: (action, playerId) => {
+    // TODO: broadcast action to the room server
+    console.log('[admin]', action, playerId);
+  },
+});
 
 // Gore mist: simple particle layer (placeholder).
 const mistGeo = new THREE.BufferGeometry();
@@ -136,6 +151,7 @@ renderer.setAnimationLoop(() => {
   prev = now;
   updateLocomotion(dt);
   updateStalker(dt);
+  adminWatch.update();
   renderer.render(scene, camera);
 });
 
