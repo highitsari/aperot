@@ -1,0 +1,356 @@
+import * as THREE from 'three';
+
+// VR Admin Watch: a wrist-mounted canvas panel with two tabs.
+//   ADMIN: kick / mute / ban players and reset the room (host only).
+//   SOUNDS: troll soundboard synthesized with Web Audio (no audio files needed).
+// Admin actions update local room state and call onAdminAction so networking can
+// replicate them later. There is no server yet, so they only affect local state.
+
+const W = 512;
+const H = 512;
+const COLORS = {
+  bg: '#120c0c',
+  panel: '#2a1f1f',
+  accent: '#8a1c1c',
+  text: '#f2e6d8',
+  dim: '#7a6a60',
+  danger: '#b3261e',
+  ok: '#3c7a3c',
+};
+
+let audioCtx = null;
+function getAudio() {
+  if (!audioCtx) {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    audioCtx = new Ctor();
+    audioCtx.master = audioCtx.createGain();
+    audioCtx.master.gain.value = 0.6;
+    audioCtx.master.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function env(gain, t, peak, attack, release, end) {
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(peak, t + attack);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + end - release);
+  gain.gain.setValueAtTime(0.0001, t + end);
+}
+
+// Each sound schedules its own nodes on the master bus.
+const SOUNDS = {
+  vineBoom(ctx) {
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    const lp = ctx.createBiquadFilter();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, t);
+    osc.frequency.exponentialRampToValueAtTime(28, t + 1.1);
+    lp.type = 'lowpass';
+    lp.frequency.value = 400;
+    env(g, t, 1.0, 0.01, 0.5, 1.4);
+    osc.connect(lp).connect(g).connect(ctx.master);
+    osc.start(t);
+    osc.stop(t + 1.5);
+  },
+  lollipopGhost(ctx) {
+    const notes = [659, 784, 988, 784, 659, 523, 659, 784, 1047];
+    const step = 0.22;
+    notes.forEach((f, i) => {
+      const t = ctx.currentTime + i * step;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = f;
+      env(g, t, 0.35, 0.01, 0.12, step * 0.95);
+      osc.connect(g).connect(ctx.master);
+      osc.start(t);
+      osc.stop(t + step);
+    });
+  },
+  alert(ctx) {
+    const t0 = ctx.currentTime;
+    for (let i = 0; i < 6; i++) {
+      const t = t0 + i * 0.16;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = i % 2 ? 660 : 880;
+      g.gain.setValueAtTime(0.15, t);
+      g.gain.setValueAtTime(0.0001, t + 0.14);
+      osc.connect(g).connect(ctx.master);
+      osc.start(t);
+      osc.stop(t + 0.15);
+    }
+  },
+  ghostWail(ctx) {
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, t);
+    osc.frequency.exponentialRampToValueAtTime(190, t + 2.2);
+    lfo.frequency.value = 6;
+    lfoGain.gain.value = 18;
+    lfo.connect(lfoGain).connect(osc.frequency);
+    env(g, t, 0.3, 0.2, 0.8, 2.4);
+    osc.connect(g).connect(ctx.master);
+    osc.start(t);
+    lfo.start(t);
+    osc.stop(t + 2.5);
+    lfo.stop(t + 2.5);
+  },
+  airHorn(ctx) {
+    const t = ctx.currentTime;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.12, t);
+    g.gain.setValueAtTime(0.12, t + 1.2);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+    g.connect(ctx.master);
+    [440, 554, 659].forEach((f) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = f;
+      osc.connect(g);
+      osc.start(t);
+      osc.stop(t + 1.5);
+    });
+  },
+  sadTrombone(ctx) {
+    const notes = [392, 370, 349, 330];
+    const durs = [0.45, 0.45, 0.45, 1.2];
+    let t = ctx.currentTime;
+    notes.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      if (i === 3) osc.frequency.linearRampToValueAtTime(f * 0.92, t + durs[i]);
+      env(g, t, 0.18, 0.03, 0.15, durs[i]);
+      osc.connect(g).connect(ctx.master);
+      osc.start(t);
+      osc.stop(t + durs[i]);
+      t += durs[i];
+    });
+  },
+};
+
+const SOUND_LIST = [
+  { key: 'vineBoom', label: 'VINE BOOM' },
+  { key: 'lollipopGhost', label: 'LOLLIPOP' },
+  { key: 'alert', label: 'ALERT' },
+  { key: 'ghostWail', label: 'GHOST WAIL' },
+  { key: 'airHorn', label: 'AIR HORN' },
+  { key: 'sadTrombone', label: 'SAD TROMBONE' },
+];
+
+export class AdminWatch {
+  // options: { renderer, controllers, room, localId, onAdminAction(action, playerId) }
+  constructor({ renderer, controllers, room, localId, onAdminAction }) {
+    this.room = room;
+    this.localId = localId;
+    this.onAdminAction = onAdminAction || (() => {});
+    this.tab = 'admin';
+    this.status = '';
+    this.buttons = [];
+    this.dirty = true;
+    this.raycaster = new THREE.Raycaster();
+
+    room.bans = room.bans || new Set();
+    room.muted = room.muted || new Set();
+    room.players = room.players || [];
+
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = W;
+    this.canvas.height = H;
+    this.ctx2d = this.canvas.getContext('2d');
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+
+    this.mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.22, 0.22),
+      new THREE.MeshBasicMaterial({ map: this.texture, transparent: true })
+    );
+    this.mesh.position.set(0, 0.06, -0.03);
+    this.mesh.rotation.x = -Math.PI / 3;
+
+    // Attach the watch to the left hand when it connects; fall back to the first controller.
+    controllers.forEach((c, i) => {
+      c.addEventListener('connected', (e) => {
+        if (!this.mesh.parent && (e.data.handedness === 'left' || (i === 0 && !this.mesh.parent))) {
+          c.add(this.mesh);
+        }
+      });
+      c.addEventListener('selectstart', () => this.onSelect(c));
+    });
+    this.renderer = renderer;
+  }
+
+  get isHost() {
+    return this.room.hostId === this.localId;
+  }
+
+  onSelect(controller) {
+    if (!this.mesh.parent) return;
+    this.raycaster.setFromXRController(controller);
+    const hit = this.raycaster.intersectObject(this.mesh, false)[0];
+    if (!hit || !hit.uv) return;
+    const x = hit.uv.x * W;
+    const y = (1 - hit.uv.y) * H;
+    const btn = this.buttons.find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (!btn) return;
+    if (btn.action) btn.action(btn.data);
+    this.dirty = true;
+  }
+
+  setTab(tab) {
+    this.tab = tab;
+    this.status = '';
+  }
+
+  kick(id) {
+    if (!this.isHost) return this.deny();
+    this.room.players = this.room.players.filter((p) => p.id !== id);
+    this.onAdminAction('kick', id);
+    this.status = 'Kicked ' + id;
+  }
+
+  toggleMute(id) {
+    if (!this.isHost) return this.deny();
+    if (this.room.muted.has(id)) this.room.muted.delete(id);
+    else this.room.muted.add(id);
+    const muted = this.room.muted.has(id);
+    this.onAdminAction(muted ? 'mute' : 'unmute', id);
+    this.status = (muted ? 'Muted ' : 'Unmuted ') + id;
+  }
+
+  ban(id) {
+    if (!this.isHost) return this.deny();
+    this.room.bans.add(id);
+    this.room.players = this.room.players.filter((p) => p.id !== id);
+    this.onAdminAction('ban', id);
+    this.status = 'Banned ' + id;
+  }
+
+  reset() {
+    if (!this.isHost) return this.deny();
+    this.room.muted.clear();
+    this.onAdminAction('reset', null);
+    this.status = 'Room reset';
+  }
+
+  deny() {
+    this.status = 'Host only';
+  }
+
+  play(key) {
+    const ctx = getAudio();
+    if (!ctx) {
+      this.status = 'Audio unavailable';
+      return;
+    }
+    SOUNDS[key](ctx);
+    this.status = 'Playing ' + key;
+  }
+
+  rect(x, y, w, h, label, color, action, data, size = 22) {
+    const c = this.ctx2d;
+    c.fillStyle = color;
+    c.fillRect(x, y, w, h);
+    c.fillStyle = COLORS.text;
+    c.font = `bold ${size}px monospace`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(label, x + w / 2, y + h / 2);
+    if (action) this.buttons.push({ x, y, w, h, action, data });
+  }
+
+  draw() {
+    const c = this.ctx2d;
+    this.buttons = [];
+    c.fillStyle = COLORS.bg;
+    c.fillRect(0, 0, W, H);
+
+    // Tabs
+    const tabW = W / 2;
+    this.rect(0, 0, tabW, 64, 'ADMIN', this.tab === 'admin' ? COLORS.accent : COLORS.panel, () => this.setTab('admin'));
+    this.rect(tabW, 0, tabW, 64, 'SOUNDS', this.tab === 'sounds' ? COLORS.accent : COLORS.panel, () => this.setTab('sounds'));
+
+    if (this.tab === 'admin') this.drawAdmin();
+    else this.drawSounds();
+
+    // Status line
+    c.fillStyle = COLORS.dim;
+    c.font = '18px monospace';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(this.status || (this.isHost ? 'HOST' : 'PLAYER'), W / 2, H - 22);
+
+    this.texture.needsUpdate = true;
+  }
+
+  drawAdmin() {
+    const c = this.ctx2d;
+    if (!this.isHost) {
+      c.fillStyle = COLORS.text;
+      c.font = 'bold 26px monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('HOST ONLY', W / 2, H / 2 - 20);
+      c.fillStyle = COLORS.dim;
+      c.font = '18px monospace';
+      c.fillText('Moderation requires the lobby host', W / 2, H / 2 + 16);
+      return;
+    }
+
+    const players = this.room.players;
+    if (players.length === 0) {
+      c.fillStyle = COLORS.dim;
+      c.font = '22px monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('No other players', W / 2, 200);
+    }
+
+    players.slice(0, 5).forEach((p, i) => {
+      const y = 84 + i * 72;
+      const muted = this.room.muted.has(p.id);
+      c.fillStyle = COLORS.panel;
+      c.fillRect(10, y, W - 20, 62);
+      c.fillStyle = COLORS.text;
+      c.font = 'bold 20px monospace';
+      c.textAlign = 'left';
+      c.textBaseline = 'middle';
+      c.fillText((p.name || p.id).slice(0, 10) + (muted ? ' (M)' : ''), 22, y + 31);
+      this.rect(232, y + 10, 80, 42, 'MUTE', muted ? COLORS.ok : COLORS.accent, () => this.toggleMute(p.id), p.id, 16);
+      this.rect(320, y + 10, 80, 42, 'KICK', COLORS.accent, () => this.kick(p.id), p.id, 16);
+      this.rect(408, y + 10, 84, 42, 'BAN', COLORS.danger, () => this.ban(p.id), p.id, 16);
+    });
+
+    this.rect(40, 432, W - 80, 56, 'RESET ROOM', COLORS.danger, () => this.reset(), null, 24);
+  }
+
+  drawSounds() {
+    SOUND_LIST.forEach((s, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const x = 20 + col * 244;
+      const y = 84 + row * 110;
+      this.rect(x, y, 232, 92, s.label, COLORS.panel, () => this.play(s.key), null, 24);
+    });
+  }
+
+  // Call once per frame; redraws only when the panel changed.
+  update() {
+    if (!this.mesh.parent) return;
+    if (this.dirty) {
+      this.draw();
+      this.dirty = false;
+    }
+  }
+}
