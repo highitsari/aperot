@@ -3,6 +3,7 @@ import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { AdminWatch, ownerState } from './admin-watch.js';
 import { createPokeCompanion } from './poke-companion.js';
 import { createCosmetics } from './cosmetics.js';
+import { createGorillaRig } from './gorilla-rig.js';
 
 // PS1-style dither: ordered Bayer dither in screen space plus vertex snapping.
 const ditherVert = `
@@ -165,7 +166,9 @@ const adminWatch = new AdminWatch({
 
 // Poke companion (OWNER tab: POKE BOT) and player cosmetics (long arms, tiara/bow/nails, badge).
 const pokeCompanion = createPokeCompanion({ scene, camera, ownerState });
-const cosmetics = createCosmetics({ camera, rig, hands, ownerState });
+// Gorilla body: head and torso follow the camera, arms IK to the controllers. Legless.
+const gorilla = createGorillaRig({ camera, rig, hands, ownerState, material: ditherMaterial });
+const cosmetics = createCosmetics({ camera, rig, hands, ownerState, headAnchor: gorilla.headGroup });
 
 // Gore mist: simple particle layer (placeholder).
 const mistGeo = new THREE.BufferGeometry();
@@ -180,6 +183,7 @@ renderer.setAnimationLoop(() => {
   prev = now;
   updateLocomotion(dt);
   updateStalker(dt);
+  gorilla.update();
   cosmetics.update();
   pokeCompanion.update(dt);
   adminWatch.update();
