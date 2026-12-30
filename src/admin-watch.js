@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // VR Admin Watch: a wrist-mounted canvas panel with three tabs.
 //   ADMIN: kick / mute / ban players and reset the room (host only).
 //   SOUNDS: troll soundboard synthesized with Web Audio (no audio files needed).
-//   OWNER: local cheats (fly, speed, godmode, stalker freeze/reset, ESP). Host only.
+//   OWNER: local cheats (Poke bot, long arms, cosmetics, badge, fly, speed, godmode, stalker, ESP). Host only.
 // Admin actions update local room state and call onAdminAction so networking can
 // replicate them later. There is no server yet, so they only affect local state.
 
@@ -19,7 +19,7 @@ const COLORS = {
   ok: '#3c7a3c',
 };
 
-// Shared owner cheat state. main.js reads these every frame.
+// Shared owner cheat state. main.js and the companion/cosmetic modules read these every frame.
 export const ownerState = {
   fly: false,
   speedSteps: [1, 2.5, 5],
@@ -29,6 +29,14 @@ export const ownerState = {
   freezeStalker: false,
   esp: false,
   resetStalkerRequested: false,
+  pokeBot: false,
+  longArms: false,
+  longArmSteps: [1.5, 2, 3],
+  longArmIndex: 0,
+  longArmMultiplier: 1.5,
+  cosmeticSteps: ['OFF', 'TIARA', 'BOW', 'NAILS'],
+  cosmeticIndex: 0,
+  badge: true,
 };
 
 let audioCtx = null;
@@ -299,6 +307,38 @@ export class AdminWatch {
     this.status = 'ESP ' + (ownerState.esp ? 'on' : 'off');
   }
 
+  togglePokeBot() {
+    if (!this.isHost) return this.deny();
+    ownerState.pokeBot = !ownerState.pokeBot;
+    this.status = 'Poke bot ' + (ownerState.pokeBot ? 'summoned' : 'dismissed');
+  }
+
+  toggleLongArms() {
+    if (!this.isHost) return this.deny();
+    ownerState.longArms = !ownerState.longArms;
+    this.status = 'Long arms ' + (ownerState.longArms ? 'on' : 'off');
+  }
+
+  cycleArmLength() {
+    if (!this.isHost) return this.deny();
+    ownerState.longArmIndex = (ownerState.longArmIndex + 1) % ownerState.longArmSteps.length;
+    ownerState.longArmMultiplier = ownerState.longArmSteps[ownerState.longArmIndex];
+    ownerState.longArms = true;
+    this.status = 'Arm length ' + ownerState.longArmMultiplier + 'x';
+  }
+
+  cycleCosmetic() {
+    if (!this.isHost) return this.deny();
+    ownerState.cosmeticIndex = (ownerState.cosmeticIndex + 1) % ownerState.cosmeticSteps.length;
+    this.status = 'Cosmetic ' + ownerState.cosmeticSteps[ownerState.cosmeticIndex];
+  }
+
+  toggleBadge() {
+    if (!this.isHost) return this.deny();
+    ownerState.badge = !ownerState.badge;
+    this.status = 'Badge ' + (ownerState.badge ? 'on' : 'off');
+  }
+
   play(key) {
     const ctx = getAudio();
     if (!ctx) {
@@ -412,26 +452,32 @@ export class AdminWatch {
       return;
     }
 
+    const onOff = (v) => (v ? 'ON' : 'OFF');
     const rows = [
-      { label: 'FLY / NOCLIP', state: ownerState.fly ? 'ON' : 'OFF', action: () => this.toggleFly() },
+      { label: 'POKE BOT', state: onOff(ownerState.pokeBot), action: () => this.togglePokeBot() },
+      { label: 'LONG ARMS', state: onOff(ownerState.longArms), action: () => this.toggleLongArms() },
+      { label: 'ARM LENGTH', state: ownerState.longArms ? ownerState.longArmMultiplier + 'x' : 'OFF', action: () => this.cycleArmLength() },
+      { label: 'COSMETIC', state: ownerState.cosmeticSteps[ownerState.cosmeticIndex], action: () => this.cycleCosmetic() },
+      { label: 'BADGE', state: onOff(ownerState.badge), action: () => this.toggleBadge() },
+      { label: 'FLY / NOCLIP', state: onOff(ownerState.fly), action: () => this.toggleFly() },
       { label: 'SPEED', state: ownerState.speed + 'x', action: () => this.cycleSpeed() },
-      { label: 'GODMODE', state: ownerState.godMode ? 'ON' : 'OFF', action: () => this.toggleGodMode() },
+      { label: 'GODMODE', state: onOff(ownerState.godMode), action: () => this.toggleGodMode() },
       { label: 'STALKER', state: ownerState.freezeStalker ? 'FROZEN' : 'ACTIVE', action: () => this.toggleStalkerFreeze() },
       { label: 'STALKER RESET', state: 'TAP', action: () => this.resetStalker() },
-      { label: 'ESP', state: ownerState.esp ? 'ON' : 'OFF', action: () => this.toggleEsp() },
+      { label: 'ESP', state: onOff(ownerState.esp), action: () => this.toggleEsp() },
     ];
 
     rows.forEach((r, i) => {
-      const y = 76 + i * 68;
+      const y = 68 + i * 36;
       c.fillStyle = COLORS.panel;
-      c.fillRect(10, y, W - 20, 58);
+      c.fillRect(10, y, W - 20, 32);
       c.fillStyle = COLORS.text;
-      c.font = 'bold 20px monospace';
+      c.font = 'bold 16px monospace';
       c.textAlign = 'left';
       c.textBaseline = 'middle';
-      c.fillText(r.label, 22, y + 29);
+      c.fillText(r.label, 22, y + 16);
       const on = r.state !== 'OFF' && r.state !== 'ACTIVE';
-      this.rect(300, y + 8, 190, 42, r.state, on ? COLORS.ok : COLORS.accent, r.action, null, 20);
+      this.rect(300, y + 2, 190, 28, r.state, on ? COLORS.ok : COLORS.accent, r.action, null, 16);
     });
   }
 

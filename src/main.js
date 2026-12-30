@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { AdminWatch, ownerState } from './admin-watch.js';
+import { createPokeCompanion } from './poke-companion.js';
+import { createCosmetics } from './cosmetics.js';
 
 // PS1-style dither: ordered Bayer dither in screen space plus vertex snapping.
 const ditherVert = `
@@ -161,6 +163,10 @@ const adminWatch = new AdminWatch({
   },
 });
 
+// Poke companion (OWNER tab: POKE BOT) and player cosmetics (long arms, tiara/bow/nails, badge).
+const pokeCompanion = createPokeCompanion({ scene, camera, ownerState });
+const cosmetics = createCosmetics({ camera, rig, hands, ownerState });
+
 // Gore mist: simple particle layer (placeholder).
 const mistGeo = new THREE.BufferGeometry();
 const mistPos = new Float32Array(300 * 3).map(() => (Math.random() - 0.5) * 10);
@@ -174,6 +180,8 @@ renderer.setAnimationLoop(() => {
   prev = now;
   updateLocomotion(dt);
   updateStalker(dt);
+  cosmetics.update();
+  pokeCompanion.update(dt);
   adminWatch.update();
   renderer.render(scene, camera);
 });
