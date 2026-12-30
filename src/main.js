@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
-import { AdminWatch } from './admin-watch.js';
+import { AdminWatch, ownerState } from './admin-watch.js';
 
 // PS1-style dither: ordered Bayer dither in screen space plus vertex snapping.
 const ditherVert = `
@@ -86,11 +86,16 @@ function updateLocomotion(dt) {
     if (pressed) {
       const now = c.getWorldPosition(tmp).clone();
       const delta = c.userData.prev.clone().sub(now);
-      rig.position.add(delta.multiplyScalar(0.9));
+      // Owner speed multiplier (1x / 2.5x / 5x).
+      delta.multiplyScalar(0.9 * ownerState.speed);
+      // Without fly, the rig stays on the floor plane; with fly, vertical hand motion propels it.
+      if (!ownerState.fly) delta.y = 0;
+      rig.position.add(delta);
       c.userData.prev.copy(now);
     }
     lastGrab[i] = pressed;
   });
+  if (!ownerState.fly) rig.position.y = 0;
 }
 hands.forEach((c) => {
   c.addEventListener('squeezestart', () => (c.userData.squeezed = true));
@@ -98,14 +103,32 @@ hands.forEach((c) => {
 });
 
 // Stalking entity: slow approach when the player is not looking at it.
+const STALKER_START = new THREE.Vector3(0, 0.9, -8);
 const stalker = new THREE.Mesh(
   new THREE.CapsuleGeometry(0.3, 1.4, 4, 8),
   ditherMaterial
 );
-stalker.position.set(0, 0.9, -8);
+stalker.position.copy(STALKER_START);
 scene.add(stalker);
+
+// ESP: bright wireframe drawn over walls on the stalker.
+const espMesh = new THREE.Mesh(
+  stalker.geometry,
+  new THREE.MeshBasicMaterial({ color: 0xff3030, wireframe: true, depthTest: false, transparent: true, opacity: 0.9 })
+);
+espMesh.renderOrder = 999;
+espMesh.visible = false;
+stalker.add(espMesh);
+
 const stalkerDir = new THREE.Vector3();
 function updateStalker(dt) {
+  if (ownerState.resetStalkerRequested) {
+    stalker.position.copy(STALKER_START);
+    ownerState.resetStalkerRequested = false;
+  }
+  espMesh.visible = ownerState.esp;
+  // Owner freeze: skip movement entirely.
+  if (ownerState.freezeStalker) return;
   camera.getWorldDirection(stalkerDir);
   const toStalker = stalker.position.clone().sub(camera.getWorldPosition(tmp)).normalize();
   const looking = stalkerDir.dot(toStalker) > 0.6;
@@ -125,7 +148,7 @@ function joinRoom(id) {
 }
 joinRoom('local');
 
-// Admin Watch: moderation panel + troll soundboard on the wrist.
+// Admin Watch: moderation panel, troll soundboard, and owner cheats on the wrist.
 // Admin actions are local until networking exists; onAdminAction is the hook for it.
 const adminWatch = new AdminWatch({
   renderer,
