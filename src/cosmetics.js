@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 // Player cosmetics: long arms, head cosmetics (tiara / pink bow), pink nails, and an owner badge.
+// When headAnchor is given (the gorilla head group), head cosmetics follow its position and rotation.
 // All of these are local visuals. The local camera sits inside the head, so most of them are
 // seen by other players once networking exists; the owner can check them with a mirror or the ESP view.
 
@@ -18,10 +19,11 @@ function canvasTexture(w, h, draw) {
   return tex;
 }
 
-export function createCosmetics({ camera, rig, hands, ownerState }) {
-  // Avatar root rides the head position inside the rig.
+export function createCosmetics({ camera, rig, hands, ownerState, headAnchor = null }) {
+  // Avatar root: on the gorilla head when provided, otherwise it rides the camera inside the rig.
   const avatar = new THREE.Group();
-  rig.add(avatar);
+  if (headAnchor) headAnchor.add(avatar);
+  else rig.add(avatar);
 
   // Tiara: gold band with pink crystals.
   const tiara = new THREE.Group();
@@ -33,9 +35,7 @@ export function createCosmetics({ camera, rig, hands, ownerState }) {
   tiara.add(band);
   const crystalMat = new THREE.MeshLambertMaterial({ color: CRYSTAL, flatShading: true });
   for (let i = 0; i < 3; i++) {
-    const a = -Math.PI / 2 + (i - 1) * 0.5;
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.014, 0), crystalMat);
-    gem.position.set(Math.cos(a) * 0.07, Math.sin(a) * 0.07 * 0 + 0.01 + (i === 1 ? 0.012 : 0), -Math.sin(a) * 0.07 * 0 + (i - 1) * 0.0 + Math.cos(a) * 0 + (i === 1 ? 0 : 0));
     gem.position.set((i - 1) * 0.035, 0.012, -0.068 + Math.abs(i - 1) * 0.01);
     tiara.add(gem);
   }
@@ -102,11 +102,13 @@ export function createCosmetics({ camera, rig, hands, ownerState }) {
   const cp = new THREE.Vector3();
 
   function update() {
-    // Head follows the camera inside the rig; yaw only so the bow and tiara stay level.
-    camera.getWorldPosition(cp);
-    rig.worldToLocal(cp);
-    avatar.position.set(cp.x, cp.y, cp.z);
-    avatar.rotation.set(0, camera.rotation.y, 0);
+    if (!headAnchor) {
+      // Fallback: head follows the camera inside the rig, yaw only.
+      camera.getWorldPosition(cp);
+      rig.worldToLocal(cp);
+      avatar.position.set(cp.x, cp.y, cp.z);
+      avatar.rotation.set(0, camera.rotation.y, 0);
+    }
 
     const cos = ownerState.cosmeticIndex; // 0 OFF, 1 TIARA, 2 BOW, 3 NAILS
     tiara.visible = cos === 1;
