@@ -4,6 +4,7 @@ import { AdminWatch, ownerState } from './admin-watch.js';
 import { createPokeCompanion } from './poke-companion.js';
 import { createCosmetics } from './cosmetics.js';
 import { createGorillaRig } from './gorilla-rig.js';
+import { createTestingStation } from './testing-station.js';
 
 // PS1-style dither: ordered Bayer dither in screen space plus vertex snapping.
 const ditherVert = `
@@ -212,6 +213,18 @@ const pokeCompanion = createPokeCompanion({ scene, camera, ownerState });
 const gorilla = createGorillaRig({ camera, rig, hands, ownerState, material: ditherMaterial });
 const cosmetics = createCosmetics({ camera, rig, hands, ownerState, headAnchor: gorilla.headGroup });
 
+// Testing / Dissection Station: lobby portal at (-2, 1, -3.2) leads to a mannequin with detachable limbs
+// and a heart-rip mechanic. Hooks (onSound, onKill, onDetach) are for networking and moderation later.
+const testingStation = createTestingStation({
+  scene,
+  rig,
+  hands,
+  material: ditherMaterial,
+  onSound: (kind, detail) => console.log('[station:sound]', kind, detail ?? ''),
+  onKill: (how) => console.log('[station:kill]', how),
+  onDetach: (limb) => console.log('[station:detach]', limb),
+});
+
 // Gore mist: simple particle layer (placeholder). Horror mode only.
 const mistGeo = new THREE.BufferGeometry();
 const mistPos = new Float32Array(300 * 3).map(() => (Math.random() - 0.5) * 10);
@@ -231,6 +244,7 @@ renderer.setAnimationLoop(() => {
   gorilla.update();
   cosmetics.update();
   pokeCompanion.update(dt);
+  testingStation.update(dt);
   adminWatch.update();
   renderer.render(scene, camera);
 });
