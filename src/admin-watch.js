@@ -2,7 +2,8 @@ import * as THREE from 'three';
 
 // VR Admin Watch: a wrist-mounted canvas panel with three tabs.
 //   ADMIN: kick / mute / ban players and reset the room (host only).
-//   SOUNDS: troll soundboard synthesized with Web Audio (no audio files needed).
+//   SOUNDS: troll soundboard synthesized with Web Audio, plus user MP4 clips.
+//           MP4 audio is routed through a hidden <video> element into the same Web Audio master bus.
 //   OWNER: local cheats (Poke bot, long arms, cosmetics, badge, fly, speed, godmode, stalker, ESP). Host only.
 // Admin actions update local room state and call onAdminAction so networking can
 // replicate them later. There is no server yet, so they only affect local state.
@@ -18,6 +19,10 @@ const COLORS = {
   danger: '#b3261e',
   ok: '#3c7a3c',
 };
+
+const CLIP_STORE_KEY = 'aperot.mp4clips';
+const CLIPS_PER_PAGE = 3;
+const MAX_CLIPS = 12;
 
 // Shared owner cheat state. main.js and the companion/cosmetic modules read these every frame.
 export const ownerState = {
@@ -170,6 +175,24 @@ const SOUND_LIST = [
   { key: 'sadTrombone', label: 'SAD TROMBONE' },
 ];
 
+function labelFromUrl(url) {
+  try {
+    const last = new URL(url).pathname.split('/').pop();
+    return (decodeURIComponent(last) || 'MP4 CLIP').toUpperCase().slice(0, 14);
+  } catch (e) {
+    return 'MP4 CLIP';
+  }
+}
+
+function loadSavedClips() {
+  try {
+    const list = JSON.parse(window.localStorage.getItem(CLIP_STORE_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((c) => c && typeof c.url === 'string').map((c) => ({ label: c.label, url: c.url, local: false, el: null, node: null })) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
 export class AdminWatch {
   // options: { renderer, controllers, room, localId, onAdminAction(action, playerId) }
   constructor({ renderer, controllers, room, localId, onAdminAction }) {
@@ -181,6 +204,10 @@ export class AdminWatch {
     this.buttons = [];
     this.dirty = true;
     this.raycaster = new THREE.Raycaster();
+
+    // MP4 clips: { label, url, local, el, node }. Remote URLs persist; local file picks last for this session.
+    this.clips = loadSavedClips();
+    this.clipPage = 0;
 
     room.bans = room.bans || new Set();
     room.muted = room.muted || new Set();
@@ -349,6 +376,126 @@ export class AdminWatch {
     this.status = 'Playing ' + key;
   }
 
+  // MP4 clips: add by URL (prompt) or by local file pick (desktop browsers).
+  addClip() {
+    if (this.clips.length >= MAX_CLIPS) {
+      this.status = 'Clip limit reached (' + MAX_CLIPS + ')';
+      return;
+    }
+    const entry = window.prompt('Paste an MP4 URL (leave empty to pick a file)', '');
+    if (entry === null) return; // cancelled
+    const url = entry.trim();
+    if (url) {
+      if (!/^https?:\/\//i.test(url) && !url.startsWith('blob:')) {
+        this.status = 'Use an http(s) MP4 URL';
+        return;
+      }
+      this.registerClip(url, labelFromUrl(url), false);
+      return;
+    }
+    this.pickFile();
+  }
+
+  pickFile() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'video/mp4,.mp4';
+    input.onchange = () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const objectUrl = URL.createObjectURL(file);
+      this.registerClip(objectUrl, file.name.toUpperCase().slice(0, 14), true);
+      this.dirty = true;
+    };
+    input.click();
+  }
+
+  registerClip(url, label, local) {
+    this.clips.push({ label, url, local, el: null, node: null });
+    this.clipPage = Math.floor((this.clips.length - 1) / CLIPS_PER_PAGE);
+    this.saveClips();
+    this.status = 'Added ' + label;
+    this.dirty = true;
+  }
+
+  saveClips() {
+    try {
+      const remote = this.clips.filter((c) => !c.local).map((c) => ({ label: c.label, url: c.url }));
+      window.localStorage.setItem(CLIP_STORE_KEY, JSON.stringify(remote));
+    } catch (e) {
+      // Storage unavailable: clips still work for this session.
+    }
+  }
+
+  // Routes the clip's audio through a hidden video element into the shared Web Audio master.
+  playClip(clip) {
+    const ctx = getAudio();
+    if (!ctx) {
+      this.status = 'Audio unavailable';
+      return;
+    }
+    if (clip.el && !clip.el.paused) {
+      clip.el.pause();
+      this.status = 'Stopped ' + clip.label;
+      return;
+    }
+    this.stopClips();
+    if (!clip.el) {
+      const el = document.createElement('video');
+      el.playsInline = true;
+      el.preload = 'auto';
+      if (!clip.local) el.crossOrigin = 'anonymous';
+      el.src = clip.url;
+      el.onended = () => {
+        this.dirty = true;
+      };
+      el.onerror = () => {
+        this.status = 'Clip failed to load';
+        this.dirty = true;
+      };
+      try {
+        clip.node = ctx.createMediaElementSource(el);
+        clip.node.connect(ctx.master);
+      } catch (e) {
+        this.status = 'Clip audio routing failed';
+        return;
+      }
+      clip.el = el;
+    }
+    clip.el.currentTime = 0;
+    const p = clip.el.play();
+    if (p && p.catch) {
+      p.catch(() => {
+        this.status = 'Clip blocked or unavailable';
+        this.dirty = true;
+      });
+    }
+    this.status = 'Playing ' + clip.label;
+  }
+
+  stopClips() {
+    this.clips.forEach((c) => {
+      if (c.el && !c.el.paused) c.el.pause();
+    });
+  }
+
+  removeClip(clip) {
+    this.stopClips();
+    if (clip.node) clip.node.disconnect();
+    if (clip.el) clip.el.removeAttribute('src');
+    if (clip.local && clip.url.startsWith('blob:')) URL.revokeObjectURL(clip.url);
+    this.clips = this.clips.filter((c) => c !== clip);
+    const pages = Math.max(1, Math.ceil(this.clips.length / CLIPS_PER_PAGE));
+    this.clipPage = Math.min(this.clipPage, pages - 1);
+    this.saveClips();
+    this.status = 'Removed ' + clip.label;
+  }
+
+  nextClipPage() {
+    const pages = Math.max(1, Math.ceil(this.clips.length / CLIPS_PER_PAGE));
+    this.clipPage = (this.clipPage + 1) % pages;
+  }
+
   rect(x, y, w, h, label, color, action, data, size = 22) {
     const c = this.ctx2d;
     c.fillStyle = color;
@@ -429,13 +576,35 @@ export class AdminWatch {
   }
 
   drawSounds() {
+    // Built-in troll sounds: 3 rows of 2.
     SOUND_LIST.forEach((s, i) => {
       const col = i % 2;
       const row = Math.floor(i / 2);
-      const x = 20 + col * 244;
-      const y = 84 + row * 110;
-      this.rect(x, y, 232, 92, s.label, COLORS.panel, () => this.play(s.key), null, 24);
+      this.rect(20 + col * 244, 78 + row * 72, 232, 64, s.label, COLORS.panel, () => this.play(s.key), null, 22);
     });
+
+    // MP4 clips: one page of 3 rows.
+    const pages = Math.max(1, Math.ceil(this.clips.length / CLIPS_PER_PAGE));
+    this.clipPage = Math.min(this.clipPage, pages - 1);
+    const visible = this.clips.slice(this.clipPage * CLIPS_PER_PAGE, this.clipPage * CLIPS_PER_PAGE + CLIPS_PER_PAGE);
+    if (visible.length === 0) {
+      c = this.ctx2d;
+      c.fillStyle = COLORS.dim;
+      c.font = '16px monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText('No MP4 clips yet. Tap + MP4.', W / 2, 320);
+    }
+    visible.forEach((clip, i) => {
+      const y = 300 + i * 44;
+      const playing = !!(clip.el && !clip.el.paused);
+      this.rect(20, y, 340, 38, (playing ? '> ' : '') + clip.label, playing ? COLORS.ok : COLORS.panel, () => this.playClip(clip), null, 16);
+      this.rect(368, y, 124, 38, 'DEL', COLORS.danger, () => this.removeClip(clip), null, 16);
+    });
+
+    this.rect(20, 440, 160, 36, '+ MP4', COLORS.accent, () => this.addClip(), null, 18);
+    this.rect(188, 440, 160, 36, 'PAGE ' + (this.clipPage + 1) + '/' + pages, COLORS.panel, () => this.nextClipPage(), null, 16);
+    this.rect(356, 440, 136, 36, 'STOP', COLORS.panel, () => this.stopClips(), null, 18);
   }
 
   drawOwner() {
