@@ -6,6 +6,7 @@ import { createCosmetics } from './cosmetics.js';
 import { createGorillaRig } from './gorilla-rig.js';
 import { createTestingStation } from './testing-station.js';
 import { createAdvancedLocomotion } from './advanced-locomotion.js';
+import { createSkydome } from './skydome.js';
 
 // PS1-style dither: ordered Bayer dither in screen space plus vertex snapping.
 const ditherVert = `
@@ -129,12 +130,17 @@ const modePedestal = new THREE.Mesh(
 modePedestal.position.set(-2, 1.0, -2);
 scene.add(modePedestal);
 
+// PS1-style skydome: palette follows the game mode. Low segment count, one draw call.
+const sky = createSkydome({ scene, camera });
+sky.setMode(gameMode);
+
 const STALKER_START = new THREE.Vector3(0, 0.9, -8);
 
 function setGameMode(mode) {
   if (!GAME_MODES.includes(mode)) return;
   gameMode = mode;
   modePedestal.material.color.setHex(MODE_COLORS[mode]);
+  sky.setMode(mode);
   if (mode !== 'horror') stalker.position.copy(STALKER_START);
   console.log('[mode]', mode);
 }
@@ -202,7 +208,7 @@ function joinRoom(id) {
 }
 joinRoom('local');
 
-// Admin Watch: moderation panel, troll soundboard, and owner cheats on the wrist.
+// Admin Watch: moderation panel, troll soundboard (plus MP4 clips), and owner cheats on the wrist.
 // Admin actions are local until networking exists; onAdminAction is the hook for it.
 const adminWatch = new AdminWatch({
   renderer,
@@ -250,6 +256,7 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min((now - prev) / 1000, 0.1);
   prev = now;
   mist.visible = gameMode === 'horror';
+  sky.update();
   updateLocomotion(dt);
   locomotion.update(dt);
   updateStalker(dt);
