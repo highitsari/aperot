@@ -84,24 +84,15 @@ jobs:
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
 
-      - name: Prepare release keystore
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'aperot' }}
-          KEY_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'aperot-ci' }}
+      - name: Prepare debug keystore
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/keys"
-          KS="$RUNNER_TEMP/keys/release.keystore"
-          if [ -n "${KEYSTORE_B64:-}" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$KS"
-          else
-            echo "No ANDROID_KEYSTORE_BASE64 secret set, generating a throwaway CI keystore"
-            keytool -genkeypair -v -keystore "$KS" -storepass "$KEY_PASS" -keypass "$KEY_PASS" -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Aperot CI"
-          fi
-          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$KS" >> "$GITHUB_ENV"
-          echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          DS="$RUNNER_TEMP/keys/debug.keystore"
+          keytool -genkeypair -keystore "$DS" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$DS" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
 
       - name: Import project and export APK
         working-directory: quest
@@ -109,11 +100,25 @@ jobs:
           set -uo pipefail
           godot --headless --editor --quit > import.log 2>&1 || true
           mkdir -p build
-          godot --headless --export-release "Android Quest" build/aperot-quest.apk > export.log 2>&1 || true
+          godot --headless --export-debug "Android Quest" build/aperot-quest.apk > export.log 2>&1 || true
+          echo "===== import.log ====="
+          cat import.log
           echo "===== export.log ====="
           cat export.log
+          ls -lh build/ || true
           test -s build/aperot-quest.apk
-          ls -lh build/
+
+      - name: Surface logs as annotations
+        if: always()
+        working-directory: quest
+        run: |
+          for f in import.log export.log; do
+            [ -f "$f" ] || continue
+            echo "::notice title=$f::$(wc -l < "$f") lines"
+            tail -n 40 "$f" | sed 's/\r//' | while IFS= read -r line; do
+              echo "::error title=$f::$line"
+            done
+          done
 
       - name: Upload export log
         if: always()
