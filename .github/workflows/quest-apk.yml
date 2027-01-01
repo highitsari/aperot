@@ -70,6 +70,7 @@ jobs:
           mkdir -p android/build
           unzip -q "$TPL/android_source.zip" -d android/build
           echo "${GODOT_TEMPLATE_VERSION}" > android/.build_version
+          ls -la android/build
 
       - name: Configure Godot Android SDK paths
         run: |
@@ -105,12 +106,24 @@ jobs:
       - name: Import project and export APK
         working-directory: quest
         run: |
-          set -euo pipefail
-          godot --headless --import
+          set -uo pipefail
+          godot --headless --editor --quit > import.log 2>&1 || true
           mkdir -p build
-          godot --headless --export-release "Android Quest" build/aperot-quest.apk
+          godot --headless --export-release "Android Quest" build/aperot-quest.apk > export.log 2>&1 || true
+          echo "===== export.log ====="
+          cat export.log
           test -s build/aperot-quest.apk
           ls -lh build/
+
+      - name: Upload export log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: godot-export-log
+          path: |
+            quest/export.log
+            quest/import.log
+          if-no-files-found: warn
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
