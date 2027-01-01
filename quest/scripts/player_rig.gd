@@ -84,7 +84,8 @@ func _physics_process(delta: float) -> void:
         if not h.initialized:
             h.last = target
             h.initialized = true
-        var hand_vel := (target - h.last) / maxf(delta, 0.0001)
+        var last: Vector3 = h.last
+        var hand_vel: Vector3 = (target - last) / maxf(delta, 0.0001)
         h.last = target
         h.vel = hand_vel
         h.grip = ctrl.get_float("grip") > GRIP_THRESHOLD
@@ -100,7 +101,7 @@ func _physics_process(delta: float) -> void:
 
     var anchored := plant_count > 0
     if anchored:
-        var avg := plant / plant_count
+        var avg: Vector3 = plant / plant_count
         velocity = avg.limit_length(MAX_SPEED * 1.5)
     else:
         if not is_on_floor():
