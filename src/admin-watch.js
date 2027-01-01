@@ -588,7 +588,7 @@ export class AdminWatch {
     this.clipPage = Math.min(this.clipPage, pages - 1);
     const visible = this.clips.slice(this.clipPage * CLIPS_PER_PAGE, this.clipPage * CLIPS_PER_PAGE + CLIPS_PER_PAGE);
     if (visible.length === 0) {
-      c = this.ctx2d;
+      const c = this.ctx2d;
       c.fillStyle = COLORS.dim;
       c.font = '16px monospace';
       c.textAlign = 'center';
