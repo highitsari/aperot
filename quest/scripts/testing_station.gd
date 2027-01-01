@@ -16,7 +16,7 @@ func setup(player: PlayerRig) -> void:
     _build_dummy()
 
 func _build_dummy() -> void:
-    torso = _make_part(Vector3(0.6, 0.8, 0.35), 10.0, Vector3(0, 1.2, 0), "Torso")
+    torso = _make_part(Vector3(0.6, 0.8, 0.35), 10.0, Vector3(0, 1.2, 0), "Torso", Color(0.8, 0.6, 0.5))
     torso.freeze = true
     torso.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
     add_child(torso)
@@ -27,17 +27,16 @@ func _build_dummy() -> void:
     }
     for limb_name in limb_defs:
         var shoulder: Vector3 = torso.global_position + limb_defs[limb_name]
-        var limb := _make_part(Vector3(0.25, 0.7, 0.25), 2.0, shoulder + Vector3(0, -0.35, 0), limb_name)
+        var limb := _make_part(Vector3(0.25, 0.7, 0.25), 2.0, shoulder + Vector3(0, -0.35, 0), limb_name, Color(0.8, 0.6, 0.5))
         add_child(limb)
         var joint := _pin(torso, limb, shoulder)
         limbs[limb_name] = {"body": limb, "joint": joint}
 
-    heart = _make_part(Vector3(0.3, 0.3, 0.25), 0.6, torso.global_position + Vector3(0.08, 0.15, 0.1), "Heart")
-    heart.mesh_color = Color(0.5, 0.02, 0.05)
+    heart = _make_part(Vector3(0.3, 0.3, 0.25), 0.6, torso.global_position + Vector3(0.08, 0.15, 0.1), "Heart", Color(0.5, 0.02, 0.05))
     add_child(heart)
     heart_joint = _pin(torso, heart, heart.global_position)
 
-func _make_part(size: Vector3, mass: float, pos: Vector3, part_name: String) -> RigidBody3D:
+func _make_part(size: Vector3, mass: float, pos: Vector3, part_name: String, color: Color) -> RigidBody3D:
     var b := RigidBody3D.new()
     b.name = part_name
     b.mass = mass
@@ -52,7 +51,7 @@ func _make_part(size: Vector3, mass: float, pos: Vector3, part_name: String) -> 
     bm.size = size
     mi.mesh = bm
     var mat := StandardMaterial3D.new()
-    mat.albedo_color = Color(0.8, 0.6, 0.5)
+    mat.albedo_color = color
     mi.material_override = mat
     b.add_child(mi)
     return b
