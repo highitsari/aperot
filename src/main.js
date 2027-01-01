@@ -5,6 +5,7 @@ import { createPokeCompanion } from './poke-companion.js';
 import { createCosmetics } from './cosmetics.js';
 import { createGorillaRig } from './gorilla-rig.js';
 import { createTestingStation } from './testing-station.js';
+import { createAdvancedLocomotion } from './advanced-locomotion.js';
 
 // PS1-style dither: ordered Bayer dither in screen space plus vertex snapping.
 const ditherVert = `
@@ -73,6 +74,9 @@ floor.rotation.x = -Math.PI / 2;
 scene.add(floor);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x221111, 0.8));
 
+// Colliders for locomotion raycasts (walls, props, climbables). Filled by the modules that add geometry.
+const solids = [];
+
 // GTag-style arm locomotion: hand velocity relative to the body moves the rig.
 const hands = [0, 1].map((i) => {
   const c = renderer.xr.getController(i);
@@ -83,11 +87,15 @@ const hands = [0, 1].map((i) => {
 });
 const tmp = new THREE.Vector3();
 let lastGrab = [false, false];
+// Advanced locomotion (wall surf, grip-to-climb, props). Created below; the loop calls it after this pull.
+let locomotion = null;
 function updateLocomotion(dt) {
   hands.forEach((c, i) => {
     const pressed = c.userData.squeezed === true;
     if (pressed && !lastGrab[i]) c.userData.prev.copy(c.getWorldPosition(tmp));
-    if (pressed) {
+    // Hands anchored to a climbable or holding a prop are handled by the locomotion module.
+    const busy = locomotion ? locomotion.isHandBusy(i) : false;
+    if (pressed && !busy) {
       const now = c.getWorldPosition(tmp).clone();
       const delta = c.userData.prev.clone().sub(now);
       // Owner speed multiplier (1x / 2.5x / 5x).
@@ -225,6 +233,9 @@ const testingStation = createTestingStation({
   onDetach: (limb) => console.log('[station:detach]', limb),
 });
 
+// Advanced locomotion: wall surfing, grip-to-climb, and pole / ball props. Adds its test geometry to solids.
+locomotion = createAdvancedLocomotion({ scene, rig, camera, hands, solids, ownerState });
+
 // Gore mist: simple particle layer (placeholder). Horror mode only.
 const mistGeo = new THREE.BufferGeometry();
 const mistPos = new Float32Array(300 * 3).map(() => (Math.random() - 0.5) * 10);
@@ -240,6 +251,7 @@ renderer.setAnimationLoop(() => {
   prev = now;
   mist.visible = gameMode === 'horror';
   updateLocomotion(dt);
+  locomotion.update(dt);
   updateStalker(dt);
   gorilla.update();
   cosmetics.update();
