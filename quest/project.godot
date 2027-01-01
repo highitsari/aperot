@@ -1,0 +1,21 @@
+; Engine configuration file for Aperot Quest (Godot 4.3)
+config_version=5
+
+[application]
+
+config/name="Aperot"
+config/features=PackedStringArray("4.3", "Mobile")
+run/main_scene="res://scenes/main.tscn"
+
+[physics]
+
+common/physics_ticks_per_second=90
+
+[rendering]
+
+renderer/rendering_method="mobile"
+
+[xr]
+
+openxr/enabled=true
+shaders/enabled=true

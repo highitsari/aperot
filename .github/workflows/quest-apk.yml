@@ -1,0 +1,112 @@
+name: Quest APK
+
+on:
+  push:
+    branches: [native-quest, main]
+    paths:
+      - "quest/**"
+      - ".github/workflows/quest-apk.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_RELEASE: "4.3-stable"
+  GODOT_TEMPLATE_VERSION: "4.3.stable"
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Godot and export templates
+        run: |
+          set -euo pipefail
+          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}"
+          curl -fsSL -o godot.zip "$BASE/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q godot.zip -d "$HOME/godot"
+          sudo install -m 755 "$HOME/godot/Godot_v${GODOT_RELEASE}_linux.x86_64" /usr/local/bin/godot
+          curl -fsSL -o templates.tpz "$BASE/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          TPL="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_VERSION}"
+          mkdir -p "$TPL"
+          unzip -q templates.tpz -d tpl_tmp
+          mv tpl_tmp/templates/* "$TPL/"
+          godot --version
+
+      - name: Install Android build template
+        working-directory: quest
+        run: |
+          set -euo pipefail
+          TPL="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_VERSION}"
+          mkdir -p android/build
+          unzip -q "$TPL/android_source.zip" -d android/build
+          echo "${GODOT_TEMPLATE_VERSION}" > android/.build_version
+
+      - name: Configure Godot Android SDK paths
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+      - name: Prepare release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'aperot' }}
+          KEY_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'aperot-ci' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/keys"
+          KS="$RUNNER_TEMP/keys/release.keystore"
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret set, generating a throwaway CI keystore"
+            keytool -genkeypair -v -keystore "$KS" -storepass "$KEY_PASS" -keypass "$KEY_PASS" -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Aperot CI"
+          fi
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$KS" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+
+      - name: Import project and export APK
+        working-directory: quest
+        run: |
+          set -euo pipefail
+          godot --headless --import
+          mkdir -p build
+          godot --headless --export-release "Android Quest" build/aperot-quest.apk
+          test -s build/aperot-quest.apk
+          ls -lh build/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aperot-quest-apk
+          path: quest/build/aperot-quest.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: quest/build/aperot-quest.apk

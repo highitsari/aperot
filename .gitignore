@@ -1,0 +1,8 @@
+.godot/
+quest/build/
+quest/android/build/
+quest/android/.build_version
+quest/.godot/
+*.apk
+*.aab
+*.keystore
