@@ -107,6 +107,8 @@ jobs:
           cat import.log
           echo "===== export.log ====="
           cat export.log
+          echo "===== export_presets.cfg ====="
+          cat export_presets.cfg
           ls -lh build/ || true
 
       - name: Report export result
@@ -124,7 +126,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if [ ! -s build/aperot-quest.apk ]; then
-            echo "::error::$(tr '\n' ' ' < export.log 2>/dev/null | cut -c 1-2000)"
+            echo "::error::$(tr '\n' ' ' < export.log 2>/dev/null | tr '"' "'" | cut -c 1-2000)"
             exit 1
           fi
 
