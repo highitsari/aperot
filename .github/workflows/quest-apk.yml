@@ -96,6 +96,7 @@ jobs:
         working-directory: quest
         run: |
           set -uo pipefail
+          adb start-server || true
           godot --headless --editor --quit > import.log 2>&1 || true
           mkdir -p build
           godot --headless --export-debug "Android Quest" build/aperot-quest.apk > export.log 2>&1 || true
